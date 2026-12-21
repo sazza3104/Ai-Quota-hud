@@ -557,9 +557,12 @@ function Build-ContextMenu {
     $cm = New-Object System.Windows.Controls.ContextMenu
 
     $addItem = {
-        param($header, $isChecked, $onClick)
+        param($header, $isChecked, $onClick, $tag = $null)
         $mi = New-Object System.Windows.Controls.MenuItem
         $mi.Header = $header
+        if ($null -ne $tag) {
+            $mi.Tag = $tag
+        }
         if ($null -ne $isChecked) {
             $mi.IsCheckable = $true
             $mi.IsChecked = [bool]$isChecked
@@ -570,7 +573,7 @@ function Build-ContextMenu {
 
     $cm.Items.Add((& $addItem "今すぐ更新 (3社ライブ取得)" $null { Start-AsyncRefresh })) | Out-Null
 
-    # Auto-refresh interval submenu
+    # Auto-refresh interval submenu (use Tag instead of GetNewClosure so $script: scope works)
     $intMenu = New-Object System.Windows.Controls.MenuItem
     $intMenu.Header = "自動更新ループ"
     foreach ($opt in @(
@@ -579,12 +582,12 @@ function Build-ContextMenu {
         @{ label = "5分ごと";        sec = 300 }
         @{ label = "手動のみ";       sec = 0 }
     )) {
-        $sCopy = $opt.sec
-        $intMenu.Items.Add((& $addItem $opt.label ($script:Config.refreshSeconds -eq $sCopy) {
-            $script:Config.refreshSeconds = $sCopy
+        $intMenu.Items.Add((& $addItem $opt.label ($script:Config.refreshSeconds -eq $opt.sec) {
+            param($sender, $e)
+            $script:Config.refreshSeconds = [int]$sender.Tag
             Save-HudConfig
             Apply-RefreshInterval
-        }.GetNewClosure())) | Out-Null
+        } $opt.sec)) | Out-Null
     }
     $cm.Items.Add($intMenu) | Out-Null
     $cm.Items.Add((New-Object System.Windows.Controls.Separator)) | Out-Null
@@ -604,25 +607,20 @@ function Build-ContextMenu {
     $colorMenu.Items.Add((& $addItem "残量アラート色 (緑/黄/赤)" ($script:Config.colorMode -eq "status") { $script:Config.colorMode = "status"; Save-HudConfig; Render-Hud })) | Out-Null
     $cm.Items.Add($colorMenu) | Out-Null
 
-    # Opacity submenu
+    # Opacity submenu (use Tag instead of GetNewClosure so $script: scope works)
     $opMenu = New-Object System.Windows.Controls.MenuItem
     $opMenu.Header = "不透明度"
-    foreach ($val in @(1.0, 0.94, 0.80, 0.65)) {
+    foreach ($val in @(1.0, 0.90, 0.75, 0.60)) {
         $pctLabel = "$([int]($val * 100))%"
-        $vCopy = $val
-        $opMenu.Items.Add((& $addItem $pctLabel ([Math]::Abs($script:Config.opacity - $vCopy) -lt 0.03) {
-            $script:Config.opacity = $vCopy
-            $script:Window.Opacity = $vCopy
+        $opMenu.Items.Add((& $addItem $pctLabel ([Math]::Abs($script:Config.opacity - $val) -lt 0.05) {
+            param($sender, $e)
+            $v = [double]$sender.Tag
+            $script:Config.opacity = $v
+            $script:Window.Opacity = $v
             Save-HudConfig
-        }.GetNewClosure())) | Out-Null
+        } $val)) | Out-Null
     }
     $cm.Items.Add($opMenu) | Out-Null
-
-    $cm.Items.Add((& $addItem "デモ表示 (3社サンプル確認)" $script:Config.demoMode {
-        $script:Config.demoMode = -not $script:Config.demoMode
-        Save-HudConfig
-        Start-AsyncRefresh
-    })) | Out-Null
 
     $cm.Items.Add((& $addItem "常に最前面 (Topmost)" $script:Config.topmost {
         $script:Config.topmost = -not $script:Config.topmost
@@ -641,13 +639,8 @@ function Build-ContextMenu {
         })) | Out-Null
     }
 
-    $cm.Items.Add((& $addItem "キャッシュフォルダを開く" $null { Start-Process explorer.exe $script:DataDir })) | Out-Null
     $cm.Items.Add((& $addItem "位置を右下にリセット" $null {
-        $wa = [System.Windows.SystemParameters]::WorkArea
-        $script:Window.Left = $wa.Right - $script:Window.ActualWidth - 12
-        $script:Window.Top  = $wa.Bottom - $script:Window.ActualHeight - 10
-        $script:Config.left = $script:Window.Left
-        $script:Config.top  = $script:Window.Top
+        Clamp-WindowOnScreen $true
         Save-HudConfig
     })) | Out-Null
     $cm.Items.Add((& $addItem "終了" $null { $script:Window.Close() })) | Out-Null
