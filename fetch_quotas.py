@@ -283,6 +283,74 @@ def fetch_codex(now_ts):
 # ---------------------------------------------------------------------------
 # 2. Claude (Claude Code) - Official `claude -p "/usage" --output-format json`
 # ---------------------------------------------------------------------------
+_MONTH_MAP = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def _parse_claude_reset_timestamp(reset_text, now_ts):
+    """Parse Claude CLI reset strings like 'Dec 22, 10:30am (Asia/Tokyo)',
+    'Dec 25, 2pm (Asia/Tokyo)', or '11pm (Asia/Tokyo)' into a Unix timestamp."""
+    if not reset_text:
+        return None
+    from datetime import datetime, timedelta
+
+    s = reset_text.strip()
+    tz = datetime.fromtimestamp(now_ts).astimezone().tzinfo
+    m_tz = re.search(r"\(([^()]+)\)\s*$", s)
+    if m_tz:
+        tz_name = m_tz.group(1).strip()
+        s = s[:m_tz.start()].strip()
+        try:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            pass
+
+    now_dt = datetime.fromtimestamp(now_ts, tz=tz)
+
+    # Optional month + day: e.g. "Dec 22, 10:30am" or "Dec 25 2pm"
+    m_full = re.match(
+        r"^(?:([A-Za-z]+)\s+(\d{1,2})(?:,|\s+at)?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)$",
+        s,
+        re.IGNORECASE,
+    )
+    if not m_full:
+        return None
+
+    mon_str, day_str, hr_str, min_str, ampm = m_full.groups()
+    hour = int(hr_str)
+    minute = int(min_str) if min_str else 0
+    ampm = ampm.lower()
+    if ampm == "am":
+        hour = 0 if hour == 12 else hour
+    else:
+        hour = 12 if hour == 12 else hour + 12
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+
+    try:
+        if mon_str and day_str:
+            month = _MONTH_MAP.get(mon_str[:3].lower())
+            if not month:
+                return None
+            day = int(day_str)
+            year = now_dt.year
+            candidate = datetime(year, month, day, hour, minute, tzinfo=tz)
+            # Handle Dec -> Jan year rollover (if candidate is >180 days in the past)
+            if (now_dt - candidate).days > 180:
+                candidate = datetime(year + 1, month, day, hour, minute, tzinfo=tz)
+        else:
+            # Time-only (e.g. "11pm"): assume today, or tomorrow if already passed
+            candidate = now_dt.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if candidate.timestamp() <= now_ts:
+                candidate = candidate + timedelta(days=1)
+        return int(candidate.timestamp())
+    except ValueError:
+        return None
+
+
 def _parse_claude_usage_text(text):
     h5_rem = None
     h5_reset_txt = None
@@ -358,14 +426,17 @@ def _fetch_claude_live(now_ts):
         if h5_rem is None and wk_rem is None:
             return None
 
+        h5_rst = _parse_claude_reset_timestamp(h5_reset_txt, now_ts)
+        wk_rst = _parse_claude_reset_timestamp(wk_reset_txt, now_ts)
+
         return {
             "status": "ok",
             "source": "claude-cli",
             "h5Remaining": h5_rem,
-            "h5ResetsAt": None,
+            "h5ResetsAt": h5_rst,
             "h5ResetText": h5_reset_txt,
             "wkRemaining": wk_rem,
-            "wkResetsAt": None,
+            "wkResetsAt": wk_rst,
             "wkResetText": wk_reset_txt,
             "recordedAt": now_ts,
             "note": "Claude CLI ライブ取得 (/usage)",
