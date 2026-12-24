@@ -41,7 +41,7 @@ $script:Config = [ordered]@{
     opacity         = 0.94
     topmost         = $true
     demoMode        = $false
-    refreshSeconds  = 120         # 60 | 120 | 300 | 0 (manual)
+    refreshSeconds  = 180         # 60 | 120 | 180 | 300 | 0 (manual)
 }
 
 if (Test-Path $script:ConfigPath) {
@@ -578,7 +578,8 @@ function Build-ContextMenu {
     $intMenu.Header = "自動更新ループ"
     foreach ($opt in @(
         @{ label = "1分ごと";        sec = 60 }
-        @{ label = "2分ごと (標準)"; sec = 120 }
+        @{ label = "2分ごと";        sec = 120 }
+        @{ label = "3分ごと (標準)"; sec = 180 }
         @{ label = "5分ごと";        sec = 300 }
         @{ label = "手動のみ";       sec = 0 }
     )) {
